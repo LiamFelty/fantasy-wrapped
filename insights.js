@@ -1,0 +1,21 @@
+(function(root){'use strict';
+const sum=a=>a.reduce((s,x)=>s+x,0),rnd=x=>Math.round(x*100)/100;
+function draftReport(d,picks){
+ const rows=picks.map(p=>({name:p.player?.label||`Player ${p.playerId}`,teamId:p.teamId,pick:p.overallPickNumber,round:p.roundId,position:p.player?.position||'?',value:Number.isFinite(p.player?.positiveValue)?rnd(p.player.positiveValue):null,benchmark:Number.isFinite(p.surplus)&&Number.isFinite(p.benchmark)?rnd(p.benchmark):null,surplus:Number.isFinite(p.surplus)?rnd(p.surplus):null,weeks:p.player?.weeks??null,points:p.player?rnd(p.player.points):null}));
+ const good=rows.filter(p=>Number.isFinite(p.surplus)); const best=[...good].sort((a,b)=>b.surplus-a.surplus||a.pick-b.pick),worst=[...good].sort((a,b)=>a.surplus-b.surplus||a.pick-b.pick);
+ function letter(r){return r>=125?'A+':r>=115?'A':r>=105?'A−':r>=100?'B+':r>=95?'B':r>=90?'B−':r>=85?'C+':r>=80?'C':r>=70?'D':'F'}
+ const teams=d.teams.map(t=>{const ps=rows.filter(p=>p.teamId===t.id).sort((a,b)=>a.pick-b.pick),valid=ps.filter(p=>Number.isFinite(p.surplus)),complete=ps.length>0&&valid.length===ps.length, actual=complete?rnd(sum(valid.map(p=>p.value))):null,expected=complete?rnd(sum(valid.map(p=>p.benchmark))):null, surplus=complete?rnd(sum(valid.map(p=>p.surplus))):null,ratio=complete&&expected>0?rnd(100*actual/expected):null;return {id:t.id,name:t.name,actual,expected,surplus,ratio,grade:ratio===null?'—':letter(ratio),hits:valid.filter(p=>p.surplus>0).length,misses:valid.filter(p=>p.surplus<0).length,graded:valid.length,picks:ps,best:best.find(p=>p.teamId===t.id)||null,worst:worst.find(p=>p.teamId===t.id)||null}}).sort((a,b)=>(b.surplus??-Infinity)-(a.surplus??-Infinity));
+ return {teams,best:best.slice(0,10),worst:worst.slice(0,10),method:'Hindsight draft grade, not draft-day advice. Value is cumulative positive points above the observed league-specific marginal starter at each position, including FLEX demand. Expected value is the existing smoothed hindsight draft-slot benchmark (up to four adjacent ranks each side). Surplus = actual minus benchmark. Team rankings use total surplus; letter grades use percentage of expected value (A+ ≥125%, A ≥115%, A− ≥105%, B+ ≥100%, B ≥95%, B− ≥90%, C+ ≥85%, C ≥80%, D ≥70%, otherwise F). All original picks count regardless of later ownership; no credit for missing scoring weeks. Grades withheld if any pick lacks a benchmark.'};
+}
+function snakes(d,trades){
+ const seen=new Set(), events=[];
+ for(const t of d.transactions||[]){if(t.status!=='EXECUTED'||!Number.isFinite(t.processDate)||!t.id||seen.has(t.id))continue;seen.add(t.id);for(const m of t.items||[])events.push({...m,time:t.processDate});}
+ const deals=trades.filter(t=>t.valid&&Number.isFinite(t.processedStart)&&Number.isFinite(t.processedEnd)).sort((a,b)=>a.processedStart-b.processedStart||a.processedEnd-b.processedEnd);
+ return d.teams.map(team=>{
+  const ds=deals.filter(t=>t.sides.some(s=>s.id===team.id)).map(t=>{const own=t.sides.find(s=>s.id===team.id),other=t.sides.find(s=>s.id!==team.id);return {date:t.date,week:t.week,start:t.processedStart,end:t.processedEnd,partner:other.name,sent:other.received.map(p=>({id:p.id,name:p.name,position:p.position})),received:own.received.map(p=>({id:p.id,name:p.name,position:p.position})),steps:t.steps}});
+  const dp=[],edges=[];ds.forEach((x,i)=>{let prev=null;for(let j=0;j<i;j++){const y=ds[j];if(y.end>=x.start)continue;const links=y.received.filter(p=>x.sent.some(q=>q.id===p.id)&&!events.some(m=>m.playerId===p.id&&(m.fromTeamId===team.id||m.toTeamId===team.id)&&m.time>y.end&&m.time<x.start));if(links.length){edges.push({from:j,to:i,players:links});if(!prev||dp[j].length>prev.length)prev={...dp[j],link:links};}}dp.push(prev?{length:prev.length+1,path:[...prev.path,{...x,link:prev.link}]}:{length:1,path:[{...x,link:[]}]});});
+  const longest=dp.reduce((a,b)=>b.length>a.length?b:a,{length:0,path:[]});return {id:team.id,name:team.name,dealCount:ds.length,length:longest.length,path:longest.path.map(({start,end,...x})=>x),tree:{deals:ds.map(({start,end,...x})=>x),edges},tiedEnds:dp.filter(x=>x.length===longest.length).length};
+ }).sort((a,b)=>b.length-a.length||a.name.localeCompare(b.name));
+}
+const api={draftReport,snakes};if(typeof module!=='undefined')module.exports=api;else root.FantasyInsights=api;
+})(typeof window!=='undefined'?window:globalThis);
